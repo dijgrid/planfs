@@ -66,18 +66,15 @@ function renderEntityFields(payload: EditorPayload): string {
         compactInput('Due Date', 'dueDate', toDateInput(task.dueDate), 'date'),
         compactInput('Estimate', 'estimate', task.estimate ?? '')
       ]),
-      input('Title', 'title', task.title),
+      renderTitleAndTags(task.title, task.tags, payload.options.tags),
       input('Assignee', 'assignee', task.assignee ?? '', 'text', false, 'developer-options'),
       datalist('developer-options', payload.options.developers),
       selectWithOptions('Epic', 'epic', task.epic ?? '', payload.options.epics),
       selectWithOptions('Milestone', 'milestone', task.milestone ?? '', payload.options.milestones),
-      input('Tags', 'tags', (task.tags ?? []).join(', '), 'text', false, 'tag-options'),
-      datalist('tag-options', payload.options.tags),
+      renderSemanticSections('Task content'),
       renderBacklogReadiness(payload),
       dependencyChecks(task, payload.options.tasks),
-      textarea('Links JSON', 'links', formatJson(task.links), 'full'),
-      renderAdditionalMetadata(task),
-      renderSemanticSections('Semantic Markdown')
+      renderAdditionalMetadata(task)
     ].join('');
   }
 
@@ -90,16 +87,13 @@ function renderEntityFields(payload: EditorPayload): string {
         compactSelect('Status', 'status', epic.status, ['active', 'completed', 'on-hold', 'archived']),
         compactInput('Epic Planning Date', 'targetDate', toDateInput(epic.targetDate), 'date')
       ]),
-      common[1],
+      renderTitleAndTags(epic.title, epic.tags, payload.options.tags),
       input('Owner', 'owner', epic.owner ?? '', 'text', false, 'developer-options'),
       datalist('developer-options', payload.options.developers),
-      input('Tags', 'tags', (epic.tags ?? []).join(', '), 'text', false, 'tag-options'),
-      datalist('tag-options', payload.options.tags),
       textarea('Description', 'description', epic.description ?? '', 'full'),
-      textarea('Links JSON', 'links', formatJson(epic.links), 'full'),
+      renderSemanticSections('Epic content'),
       renderAdditionalMetadata(epic),
-      renderEpicBoard(payload),
-      renderSemanticSections('Epic Planning Notes')
+      renderEpicBoard(payload)
     ].join('');
   }
 
@@ -288,6 +282,33 @@ function textarea(label: string, name: string, value: string, className = ''): s
   return `<label class="${className}">${escapeHtml(label)}<textarea name="${name}">${escapeHtml(value)}</textarea></label>`;
 }
 
+function renderTitleAndTags(title: string, tags: string[] | undefined, tagOptions: string[]): string {
+  const currentTags = tags ?? [];
+  return [
+    '<section class="ticketHeading full">',
+    '<label class="titleField">Title<input name="title" type="text" value="' + escapeHtml(title) + '"></label>',
+    '<div class="tagEditor" data-tag-editor>',
+    '<span class="tagLabel">Tags</span>',
+    '<div class="tagChips" id="tagChips">',
+    currentTags.map(renderTagChip).join(''),
+    '</div>',
+    '<button type="button" id="showTagInput" class="tagAdd" aria-label="Add tag"><span aria-hidden="true">+</span> Add tag</button>',
+    '<div class="tagComposer" id="tagComposer" hidden>',
+    '<input id="tagInput" type="text" list="tag-options" placeholder="Enter a tag" aria-label="New tag">',
+    '<button type="button" id="commitTag">Add</button>',
+    '<button type="button" id="cancelTag" class="secondary">Cancel</button>',
+    '</div>',
+    '<input name="tags" id="tagValues" type="hidden" value="' + escapeHtml(currentTags.join(', ')) + '">',
+    '</div>',
+    datalist('tag-options', tagOptions),
+    '</section>'
+  ].join('');
+}
+
+function renderTagChip(tag: string): string {
+  return '<span class="tagChip"><span>' + escapeHtml(tag) + '</span><button type="button" data-remove-tag="' + escapeHtml(tag) + '" aria-label="Remove tag ' + escapeHtml(tag) + '">&times;</button></span>';
+}
+
 function renderAdditionalMetadata(entity: EditableEntity): string {
   const known = knownMetadataFields(entity.type);
   const entries = Object.entries(entity.metadata)
@@ -366,9 +387,9 @@ function formatMetadataValue(value: unknown): string {
 
 function renderSemanticSections(heading: string): string {
   return [
-    '<section class="card full">',
+    '<section class="card full ticketContent">',
     '<h2>' + escapeHtml(heading) + '</h2>',
-    '<p class="subtle">Semantic content is derived from the human-owned Markdown file. Use Open Markdown to edit it.</p>',
+    '<p class="subtle">This content comes from the human-owned Markdown file. Use Open Markdown to edit the prose.</p>',
     '<div id="semanticContent" aria-live="polite"></div>',
     '</section>'
   ].join('');
@@ -378,12 +399,17 @@ function dependencyChecks(
   task: Task,
   tasks: Array<{ id: string; title: string }>
 ): string {
-  const selected = new Set(task.dependsOn ?? []);
-  const rows = tasks
-    .filter(candidate => candidate.id !== task.id)
-    .map(candidate => `<label class="check"><input data-dependency type="checkbox" value="${escapeHtml(candidate.id)}"${selected.has(candidate.id) ? ' checked' : ''}>${escapeHtml(`${candidate.id}: ${candidate.title}`)}</label>`)
-    .join('');
-  return `<div class="card full"><h2>Dependencies</h2><div class="checkboxes">${rows || '<span class="subtle">No other tasks available.</span>'}</div></div>`;
+  const availableCount = tasks.filter(candidate => candidate.id !== task.id).length;
+  return [
+    '<section class="card full dependencyPicker">',
+    '<div class="dependencyHeading"><div><h2>Dependencies</h2><p class="subtle">Tasks that must be completed before this task.</p></div>',
+    '<span id="dependencyCount" class="semanticBadge"></span></div>',
+    '<div id="dependencyList" class="dependencyList" aria-live="polite"></div>',
+    availableCount > 0
+      ? '<div class="dependencySearch"><label for="dependencySearch">Add a dependency</label><input id="dependencySearch" type="search" autocomplete="off" placeholder="Search by task ID or title" aria-controls="dependencyResults" aria-expanded="false"><div id="dependencyResults" class="dependencyResults" role="listbox"></div></div>'
+      : '<p class="subtle">No other tasks are available.</p>',
+    '</section>'
+  ].join('');
 }
 
 function datalist(id: string, values: string[]): string {

@@ -9,11 +9,15 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
   const serializedEntity = escapeScriptJson(JSON.stringify(payload.entity));
   const serializedHelpTopics = escapeScriptJson(JSON.stringify(payload.helpTopics));
   const serializedSemantic = escapeScriptJson(JSON.stringify(payload.semantic));
+  const serializedTasks = escapeScriptJson(JSON.stringify(payload.options.tasks));
   return `    const vscode = acquireVsCodeApi();
     let initial = ${serializedEntity};
     const state = {
       helpTopics: ${serializedHelpTopics},
-      semantic: ${serializedSemantic}
+      semantic: ${serializedSemantic},
+      tasks: ${serializedTasks},
+      dependencies: new Set(Array.isArray(initial.dependsOn) ? initial.dependsOn : []),
+      checklistPending: false
     };
     const form = document.getElementById('form');
     const errors = document.getElementById('errors');
@@ -30,8 +34,14 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
     document.getElementById('archiveEntity')?.addEventListener('click', () => {
       vscode.postMessage({ type: 'archiveEntity' });
     });
-    form.addEventListener('input', () => vscode.postMessage({ type: 'draftState', dirty: true }));
-    form.addEventListener('change', () => vscode.postMessage({ type: 'draftState', dirty: true }));
+    setupTagEditor();
+    setupDependencyPicker();
+    form.addEventListener('input', event => {
+      if (!event.target.matches('[data-checklist]')) vscode.postMessage({ type: 'draftState', dirty: true });
+    });
+    form.addEventListener('change', event => {
+      if (!event.target.matches('[data-checklist]')) vscode.postMessage({ type: 'draftState', dirty: true });
+    });
     document.querySelectorAll('[data-open-entity]').forEach(button => {
       button.addEventListener('click', () => {
         vscode.postMessage({ type: 'openEntity', entityId: button.dataset.openEntity });
@@ -62,6 +72,19 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
         state.semantic = event.data.semantic;
         renderSemantic(state.semantic);
       }
+      if (event.data?.type === 'checklistDraft') {
+        state.checklistPending = false;
+        initial = { ...initial, body: event.data.body };
+        state.semantic = event.data.semantic;
+        renderSemantic(state.semantic);
+        renderErrors([]);
+        vscode.postMessage({ type: 'draftState', dirty: true });
+      }
+      if (event.data?.type === 'checklistError') {
+        state.checklistPending = false;
+        renderSemantic(state.semantic);
+        renderErrors([event.data.message || 'Unable to update the checklist item.']);
+      }
       if (event.data?.type === 'conflict') {
         renderConflict(event.data);
       }
@@ -70,6 +93,7 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
     function applyPayload(payload) {
       if (!payload?.entity) return;
       initial = payload.entity;
+      state.tasks = payload.options?.tasks || state.tasks;
       for (const element of form.elements) {
         if (!element.name || element.type === 'checkbox') continue;
         const value = initial[element.name];
@@ -83,9 +107,10 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
           element.value = value ?? '';
         }
       }
-      document.querySelectorAll('[data-dependency]').forEach(input => {
-        input.checked = Array.isArray(initial.dependsOn) && initial.dependsOn.includes(input.value);
-      });
+      state.dependencies = new Set(Array.isArray(initial.dependsOn) ? initial.dependsOn : []);
+      renderDependencies();
+      renderDependencyResults();
+      renderTagChips();
       if (payload.semantic) {
         state.semantic = payload.semantic;
         renderSemantic(state.semantic);
@@ -112,6 +137,7 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
     }
 
     function collectEntity() {
+      commitTagInput(false);
       const entity = { ...initial };
       const validationErrors = [];
       for (const element of form.elements) {
@@ -122,12 +148,15 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
       }
 
       entity.tags = splitList(entity.tags);
-      entity.dependsOn = Array.from(document.querySelectorAll('[data-dependency]:checked')).map(item => item.value);
-      const links = parseJson(entity.links);
-      if (!links.valid) {
-        validationErrors.push('Links must be valid JSON.');
+      entity.dependsOn = Array.from(state.dependencies);
+      const linksInput = form.querySelector('[name="links"]');
+      if (linksInput) {
+        const links = parseJson(linksInput.value);
+        if (!links.valid) {
+          validationErrors.push('Links must be valid JSON.');
+        }
+        entity.links = links.value;
       }
-      entity.links = links.value;
 
       if (entity.type !== 'task') {
         delete entity.dependsOn;
@@ -163,6 +192,155 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
       }
     }
 
+    function setupTagEditor() {
+      const showButton = document.getElementById('showTagInput');
+      const composer = document.getElementById('tagComposer');
+      const input = document.getElementById('tagInput');
+      if (!showButton || !composer || !input) return;
+
+      showButton.addEventListener('click', () => {
+        composer.hidden = false;
+        showButton.hidden = true;
+        input.focus();
+      });
+      document.getElementById('commitTag')?.addEventListener('click', () => commitTagInput(true));
+      document.getElementById('cancelTag')?.addEventListener('click', closeTagComposer);
+      input.addEventListener('keydown', event => {
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          commitTagInput(true);
+        }
+        if (event.key === 'Escape') closeTagComposer();
+      });
+      document.getElementById('tagChips')?.addEventListener('click', event => {
+        const button = event.target.closest('[data-remove-tag]');
+        if (!button) return;
+        setTagValues(tagValues().filter(tag => tag !== button.dataset.removeTag));
+      });
+    }
+
+    function commitTagInput(closeWhenDone) {
+      const input = document.getElementById('tagInput');
+      if (!input) return;
+      const value = input.value.trim();
+      if (value) {
+        const values = tagValues();
+        if (!values.includes(value)) setTagValues([...values, value]);
+        input.value = '';
+      }
+      if (closeWhenDone) closeTagComposer();
+    }
+
+    function closeTagComposer() {
+      const composer = document.getElementById('tagComposer');
+      const showButton = document.getElementById('showTagInput');
+      const input = document.getElementById('tagInput');
+      if (input) input.value = '';
+      if (composer) composer.hidden = true;
+      if (showButton) showButton.hidden = false;
+    }
+
+    function tagValues() {
+      return splitList(document.getElementById('tagValues')?.value);
+    }
+
+    function setTagValues(values) {
+      const field = document.getElementById('tagValues');
+      if (!field) return;
+      field.value = values.join(', ');
+      renderTagChips();
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    function renderTagChips() {
+      const container = document.getElementById('tagChips');
+      if (!container) return;
+      container.innerHTML = tagValues().map(tag =>
+        '<span class="tagChip"><span>' + escapeHtml(tag) + '</span>' +
+        '<button type="button" data-remove-tag="' + escapeHtml(tag) + '" aria-label="Remove tag ' + escapeHtml(tag) + '">&times;</button></span>'
+      ).join('');
+    }
+
+    function setupDependencyPicker() {
+      const search = document.getElementById('dependencySearch');
+      const list = document.getElementById('dependencyList');
+      const results = document.getElementById('dependencyResults');
+      if (!list) return;
+
+      list.addEventListener('click', event => {
+        const removeButton = event.target.closest('[data-remove-dependency]');
+        if (removeButton) {
+          state.dependencies.delete(removeButton.dataset.removeDependency);
+          renderDependencies();
+          renderDependencyResults();
+          vscode.postMessage({ type: 'draftState', dirty: true });
+          return;
+        }
+        const openButton = event.target.closest('[data-open-dependency]');
+        if (openButton) {
+          vscode.postMessage({ type: 'openEntity', entityId: openButton.dataset.openDependency });
+        }
+      });
+      results?.addEventListener('click', event => {
+        const addButton = event.target.closest('[data-add-dependency]');
+        if (!addButton) return;
+        state.dependencies.add(addButton.dataset.addDependency);
+        if (search) search.value = '';
+        renderDependencies();
+        renderDependencyResults();
+        search?.focus();
+        vscode.postMessage({ type: 'draftState', dirty: true });
+      });
+      search?.addEventListener('input', renderDependencyResults);
+      search?.addEventListener('keydown', event => {
+        if (event.key !== 'Enter') return;
+        const first = results?.querySelector('[data-add-dependency]');
+        if (!first) return;
+        event.preventDefault();
+        first.click();
+      });
+      renderDependencies();
+      renderDependencyResults();
+    }
+
+    function renderDependencies() {
+      const container = document.getElementById('dependencyList');
+      const count = document.getElementById('dependencyCount');
+      if (!container) return;
+      const dependencies = Array.from(state.dependencies);
+      if (count) count.textContent = dependencies.length + (dependencies.length === 1 ? ' task' : ' tasks');
+      container.innerHTML = dependencies.length
+        ? dependencies.map(id => {
+            const task = state.tasks.find(candidate => candidate.id === id);
+            return '<div class="dependencyRow"><button type="button" class="dependencyTask" data-open-dependency="' + escapeHtml(id) + '">' +
+              '<strong>' + escapeHtml(id) + '</strong><span>' + escapeHtml(task?.title || 'Task not found') + '</span></button>' +
+              '<button type="button" class="secondary dependencyRemove" data-remove-dependency="' + escapeHtml(id) + '" aria-label="Remove dependency ' + escapeHtml(id) + '">Remove</button></div>';
+          }).join('')
+        : '<p class="subtle">No dependencies yet.</p>';
+    }
+
+    function renderDependencyResults() {
+      const search = document.getElementById('dependencySearch');
+      const results = document.getElementById('dependencyResults');
+      if (!search || !results) return;
+      const query = search.value.trim().toLowerCase();
+      if (!query) {
+        results.innerHTML = '';
+        search.setAttribute('aria-expanded', 'false');
+        return;
+      }
+      const matches = state.tasks.filter(task => (
+        task.id !== initial.id &&
+        !state.dependencies.has(task.id) &&
+        (task.id.toLowerCase().includes(query) || task.title.toLowerCase().includes(query))
+      )).slice(0, 20);
+      results.innerHTML = matches.length
+        ? matches.map(task => '<button type="button" role="option" data-add-dependency="' + escapeHtml(task.id) + '"><strong>' +
+          escapeHtml(task.id) + '</strong><span>' + escapeHtml(task.title) + '</span><span aria-hidden="true">+</span></button>').join('')
+        : '<p class="subtle">No matching tasks.</p>';
+      search.setAttribute('aria-expanded', 'true');
+    }
+
     function renderErrors(messages) {
       if (messages.length === 0) {
         errors.style.display = 'none';
@@ -180,42 +358,40 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
       const documentView = inspection.semantic;
       const criteria = documentView.criteria || [];
       const checked = criteria.filter(item => item.checked === true).length;
-      const checkable = criteria.filter(item => item.checked !== null).length;
+      const checkable = criteria.length;
       const relationships = inspection.authoritative.relationships;
       const questions = documentView.questions || [];
       const findings = documentView.findings || [];
       const mentions = inspection.advisory.mentions || [];
       const suggestions = semantic.suggestions || [];
-      const analysis = inspection.analysis;
       const progressLabel = checked + ' of ' + checkable + ' checkable acceptance criteria completed';
 
       container.innerHTML =
-        '<div class="semanticHeader"><div><strong>Semantic inspection</strong>' +
-          '<div class="semanticMeta">Shared PlanFS content profile · read-only view</div></div>' +
+        '<div class="semanticHeader"><div><strong>Markdown overview</strong>' +
+          '<div class="semanticMeta">A readable view of the ticket file</div></div>' +
           '<div class="semanticActions"><button type="button" id="toggleSemanticAnalysis" class="secondary">' +
-            (semantic.analysisEnabled ? 'Disable local analysis' : 'Enable local analysis') + '</button>' +
+            (semantic.analysisEnabled ? 'Hide suggestions' : 'Show suggestions') + '</button>' +
             (semantic.suppressedCount ? '<button type="button" id="restoreSemanticSuggestions" class="secondary">Restore ' + semantic.suppressedCount + ' dismissed</button>' : '') +
           '</div></div>' +
+        renderPreamble(documentView.preamble) +
+        renderOrderedSections(documentView.sections || []) +
         renderRelationships(inspection.entity.type, relationships) +
         '<div class="semanticGroup"><div class="semanticRow"><h3>Acceptance criteria</h3>' +
           '<div class="semanticProgress"><span class="semanticBadge">' + checked + ' / ' + checkable + ' checked' +
-          (criteria.length !== checkable ? ' · ' + (criteria.length - checkable) + ' ordinary' : '') + '</span>' +
+          '</span>' +
           (checkable ? '<progress value="' + checked + '" max="' + checkable + '" aria-label="' + escapeHtml(progressLabel) + '"></progress>' : '') +
           '</div></div>' +
-          (criteria.length ? criteria.map(renderCriterion).join('') : emptySemantic('No acceptance criteria found.')) +
+          (criteria.length ? criteria.map(criterion => renderCriterion(criterion, inspection.entity.type === 'task')).join('') : emptySemantic('No acceptance criteria found.')) +
         '</div>' +
         renderEntryGroup('Findings', findings, 'finding') +
-        renderEntryGroup('Questions', questions, 'question') +
-        renderDisclosureGroup('Ordered sections', documentView.sections.map(renderSectionSummary).join(''), documentView.sections.length) +
-        '<div class="semanticGroup"><div class="semanticRow"><h3>Advisory suggestions</h3>' +
-          (analysis ? '<span class="semanticBadge">' + escapeHtml(analysis.analyzer.id + '@' + analysis.analyzer.version + ' · ' + analysis.language) + '</span>' : '') +
-          '</div>' +
-          (!semantic.analysisEnabled ? emptySemantic('Local analysis is disabled for this workspace.') :
+        renderEntryGroup('Questions', questions, 'question', inspection.entity.type === 'task') +
+        '<div class="semanticGroup"><div class="semanticRow"><h3>Suggestions</h3></div>' +
+          (!semantic.analysisEnabled ? emptySemantic('Suggestions are hidden.') :
             suggestions.length ? suggestions.map(renderSuggestion).join('') : emptySemantic('No actionable suggestions.')) +
         '</div>' +
-        renderDisclosureGroup('Advisory body mentions', mentions.map(renderMention).join(''), mentions.length) +
+        renderDisclosureGroup('References in text', mentions.map(renderMention).join(''), mentions.length) +
         renderDisclosureGroup(
-          'Semantic diagnostics',
+          'Content notices',
           inspection.diagnostics.map(renderSemanticDiagnostic).join(''),
           inspection.diagnostics.length,
           inspection.diagnostics.some(item => item.severity === 'error')
@@ -227,6 +403,23 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
           start: Number(button.dataset.sourceStart),
           end: Number(button.dataset.sourceEnd)
         }));
+      });
+      container.querySelectorAll('[data-checklist]').forEach(input => {
+        input.addEventListener('change', () => {
+          if (state.checklistPending) {
+            renderSemantic(state.semantic);
+            return;
+          }
+          state.checklistPending = true;
+          container.querySelectorAll('[data-checklist]').forEach(candidate => { candidate.disabled = true; });
+          vscode.postMessage({
+            type: 'toggleChecklistItem',
+            kind: input.dataset.checklist,
+            start: Number(input.dataset.sourceStart),
+            end: Number(input.dataset.sourceEnd),
+            checked: input.checked
+          });
+        });
       });
       container.querySelectorAll('[data-dismiss-suggestion]').forEach(button => {
         button.addEventListener('click', () => vscode.postMessage({
@@ -254,33 +447,60 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
       });
     }
 
-    function renderCriterion(criterion) {
-      const stateClass = criterion.checked === true ? 'checked' : criterion.checked === false ? 'unchecked' : 'uncheckable';
-      const mark = criterion.checked === true ? '[x]' : criterion.checked === false ? '[ ]' : '[-]';
-      const stateLabel = criterion.checked === null ? 'ordinary list item' : criterion.checked ? 'checked' : 'unchecked';
-      return '<div class="semanticItem ' + stateClass + '"><span class="semanticMark" aria-label="' + stateLabel + '">' + mark + '</span>' +
+    function renderCriterion(criterion, editable) {
+      const isChecked = criterion.checked === true;
+      const stateClass = isChecked ? 'checked' : 'unchecked';
+      const stateLabel = isChecked ? 'completed' : 'not completed';
+      const mark = editable ? checklistCheckbox('criterion', criterion, isChecked) : '<span class="semanticMark">' + (isChecked ? '[x]' : '[ ]') + '</span>';
+      return '<div class="semanticItem ' + stateClass + '">' + mark +
         '<div><div class="semanticText">' + escapeHtml(criterion.text) + '</div><div class="semanticMeta">' + escapeHtml(criterion.provenance) + ' · ' + stateLabel + '</div></div>' +
         sourceButton(criterion.range) + '</div>';
     }
 
-    function renderEntryGroup(title, entries, kind) {
+    function renderEntryGroup(title, entries, kind, editable) {
       if (!entries.length) return '';
       return '<div class="semanticGroup"><h3>' + title + '</h3>' +
-        entries.map(entry => '<div class="semanticItem"><span class="semanticMark">' + (kind === 'question' ? '?' : '•') + '</span>' +
-          '<div><div class="semanticText">' + escapeHtml(entry.text) + '</div><div class="semanticMeta">' + escapeHtml(entry.provenance) + '</div></div>' +
-          sourceButton(entry.range) + '</div>').join('') + '</div>';
+        entries.map(entry => {
+          const isChecked = kind === 'question' && checklistMarkdownChecked(entry.markdown);
+          const mark = kind === 'question' && editable
+            ? checklistCheckbox('question', entry, isChecked)
+            : '<span class="semanticMark">' + (kind === 'question' ? '?' : '•') + '</span>';
+          const stateClass = kind === 'question' ? (isChecked ? ' checked' : ' unchecked') : '';
+          const stateLabel = kind === 'question' ? ' · ' + (isChecked ? 'completed' : 'not completed') : '';
+          return '<div class="semanticItem' + stateClass + '">' + mark +
+            '<div><div class="semanticText">' + escapeHtml(entry.text) + '</div><div class="semanticMeta">' + escapeHtml(entry.provenance) + stateLabel + '</div></div>' +
+            sourceButton(entry.range) + '</div>';
+        }).join('') + '</div>';
     }
 
-    function renderSectionSummary(section) {
-      const preview = section.text ? '<div class="semanticMeta semanticSectionPreview">' + escapeHtml(section.text) + '</div>' : '';
-      const expansion = section.text && section.text.length > 180
-        ? '<details class="semanticPreviewDisclosure"><summary>Expand preview</summary><div class="semanticFullPreview">' + escapeHtml(section.text) + '</div></details>'
-        : '';
-      return '<div class="semanticItem"><span class="semanticMark">' + (section.index + 1) + '</span><div>' +
-        '<div class="semanticText">' + escapeHtml(section.heading) + ' <span class="semanticBadge">' + escapeHtml(section.key || 'custom') + '</span></div>' +
-        '<div class="semanticMeta">' + escapeHtml(section.provenance + ' · ' + section.contentShape) + '</div>' +
-        preview + expansion + '</div>' +
-        sourceButton(section.headingRange) + '</div>';
+    function checklistCheckbox(kind, entry, checked) {
+      return '<input type="checkbox" class="semanticChecklist" data-checklist="' + kind + '" data-source-start="' + entry.range.start.offset +
+        '" data-source-end="' + entry.range.end.offset + '" aria-label="Mark ' + kind + ' complete"' + (checked ? ' checked' : '') +
+        (state.checklistPending ? ' disabled' : '') + '>';
+    }
+
+    function checklistMarkdownChecked(markdown) {
+      return /^(\\s*(?:[-+*]|\\d+[.)])[ \\t]+)\\[[xX]\\]/.test(markdown || '');
+    }
+
+    function renderPreamble(preamble) {
+      if (!preamble || preamble.empty || !preamble.text) return '';
+      return '<section class="ticketPreamble"><div class="orderedSectionHeader"><h3>Overview</h3>' + sourceButton(preamble.range) + '</div>' +
+        '<div class="orderedSectionText">' + escapeHtml(preamble.text) + '</div></section>';
+    }
+
+    function renderOrderedSections(sections) {
+      if (!sections.length) return '';
+      return '<section class="semanticGroup orderedSections"><div class="semanticRow"><h3>Ticket details</h3>' +
+        '<span class="semanticBadge">' + sections.length + ' sections</span></div>' +
+        '<div class="orderedSectionList">' + sections.map(renderSection).join('') + '</div></section>';
+    }
+
+    function renderSection(section) {
+      return '<article class="orderedSection"><div class="orderedSectionHeader"><span class="sectionNumber">' + (section.index + 1) + '</span>' +
+        '<h4>' + escapeHtml(section.heading) + '</h4>' + sourceButton(section.headingRange) + '</div>' +
+        (section.text ? '<div class="orderedSectionText">' + escapeHtml(section.text) + '</div>' : emptySemantic('No content in this section.')) +
+        '</article>';
     }
 
     function renderSuggestion(suggestion) {
@@ -302,14 +522,14 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
         : '<details class="semanticExplanation"><summary>Why no Apply button?</summary><p>This signal is ambiguous, unsupported, already represented, or does not map to an existing compatible PlanFS entity. Review the source manually.</p></details>';
       return '<div class="semanticItem semanticSuggestion"><span class="semanticMark">~</span><div>' +
         '<div class="semanticText">' + escapeHtml(conclusion.message) + '</div>' +
-        '<div class="semanticMeta">Advisory · ' + escapeHtml(conclusion.provenance) + ' · ' + escapeHtml(conclusion.repair.summary) + '</div></div>' +
+        '<div class="semanticMeta">' + escapeHtml(conclusion.repair.summary) + '</div></div>' +
         '<div class="semanticActions">' + sourceButton(conclusion.range) + preview + apply +
           '<button type="button" class="semanticLink" data-dismiss-suggestion="' + escapeHtml(suggestion.key) + '">Dismiss</button></div>' + evidence + explanation + '</div>';
     }
 
     function renderMention(mention) {
       return '<div class="semanticItem"><span class="semanticMark">~</span><div><div class="semanticText">' + escapeHtml(mention.id) + '</div>' +
-        '<div class="semanticMeta">Non-authoritative prose mention · ' + escapeHtml(mention.form) + ' · ' + escapeHtml(mention.provenance) + '</div></div>' +
+        '<div class="semanticMeta">Mentioned as ' + escapeHtml(mention.form) + '</div></div>' +
         sourceButton(mention.range) + '</div>';
     }
 
@@ -317,7 +537,7 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
       const range = diagnostic.range;
       return '<div class="semanticItem semanticDiagnostic ' + escapeHtml(diagnostic.severity) + '"><span class="semanticMark">!</span><div>' +
         '<div class="semanticText">' + escapeHtml(diagnostic.message) + '</div>' +
-        '<div class="semanticMeta">' + escapeHtml(diagnostic.code + ' · ' + diagnostic.provenance + ' · ' + diagnostic.repair.summary) + '</div></div>' +
+        '<div class="semanticMeta">' + escapeHtml(diagnostic.repair.summary) + '</div></div>' +
         (range ? sourceButton(range) : '') + '</div>';
     }
 
@@ -335,7 +555,7 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
             ]
           : [];
       if (!boxes.length) return '';
-      return '<div class="semanticGroup semanticAuthoritative"><h3>Authoritative relationships</h3><div class="relationshipGrid">' + boxes.join('') + '</div></div>';
+      return '<div class="semanticGroup semanticAuthoritative"><h3>Relationships</h3><div class="relationshipGrid">' + boxes.join('') + '</div></div>';
     }
 
     function renderDisclosureGroup(title, content, count, open) {
@@ -346,7 +566,7 @@ export function renderEditorBrowserScript(payload: EditorPayload): string {
 
     function relationshipBox(label, value) {
       const display = Array.isArray(value) ? (value.join(', ') || 'None') : (value || 'None');
-      return '<div class="relationshipBox" aria-label="Authoritative ' + escapeHtml(label) + '"><div class="semanticMeta">' + label + '</div><div class="semanticText">' + escapeHtml(display) + '</div></div>';
+      return '<div class="relationshipBox" aria-label="' + escapeHtml(label) + '"><div class="semanticMeta">' + label + '</div><div class="semanticText">' + escapeHtml(display) + '</div></div>';
     }
 
     function sourceButton(range) {

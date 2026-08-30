@@ -129,6 +129,87 @@ export const EDITOR_VIEW_STYLES = `    :root {
       --field-width: 96px;
     }
 
+    .ticketHeading {
+      display: grid;
+      gap: 9px;
+      padding: 3px 1px 5px;
+    }
+
+    .titleField {
+      margin: 0;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .titleField input {
+      padding: 9px 10px;
+      color: var(--text);
+      font-size: 18px;
+      font-weight: 600;
+    }
+
+    .tagEditor,
+    .tagChips,
+    .tagComposer {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .tagLabel {
+      margin-right: 2px;
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+
+    .tagChip {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      min-height: 24px;
+      padding: 2px 3px 2px 8px;
+      border: 1px solid var(--vscode-badge-background, var(--border));
+      border-radius: 999px;
+      color: var(--vscode-badge-foreground, var(--text));
+      background: color-mix(in srgb, var(--vscode-badge-background, var(--panel)) 55%, transparent);
+      font-size: 11px;
+    }
+
+    .tagChip button {
+      padding: 0 4px;
+      color: inherit;
+      background: transparent;
+      border-color: transparent;
+      border-radius: 999px;
+      font-size: 15px;
+      line-height: 1;
+    }
+
+    .tagChip button:hover {
+      background: color-mix(in srgb, var(--text) 14%, transparent);
+    }
+
+    .tagAdd {
+      padding: 3px 8px;
+      color: var(--vscode-textLink-foreground);
+      background: transparent;
+      border: 1px dashed var(--border);
+      border-radius: 999px;
+      font-size: 11px;
+    }
+
+    .tagComposer[hidden] { display: none; }
+
+    .tagComposer input {
+      width: min(220px, 48vw);
+      padding: 5px 7px;
+    }
+
+    .tagComposer button { padding: 5px 8px; }
+
     .actions {
       display: flex;
       gap: 8px;
@@ -185,6 +266,94 @@ export const EDITOR_VIEW_STYLES = `    :root {
     }
 
     .check input { width: auto; }
+
+    .dependencyHeading,
+    .dependencyRow,
+    .dependencyTask,
+    .dependencyResults button {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+    }
+
+    .dependencyHeading {
+      justify-content: space-between;
+      align-items: start;
+    }
+
+    .dependencyHeading p {
+      margin: -4px 0 10px;
+    }
+
+    .dependencyList {
+      display: grid;
+      gap: 7px;
+    }
+
+    .dependencyList > .subtle {
+      margin: 2px 0 8px;
+    }
+
+    .dependencyRow {
+      padding: 7px;
+      border: 1px solid var(--border);
+      border-radius: 5px;
+      background: var(--vscode-input-background);
+    }
+
+    button.dependencyTask {
+      flex: 1;
+      min-width: 0;
+      padding: 2px;
+      color: var(--text);
+      text-align: left;
+      background: transparent;
+      border-color: transparent;
+    }
+
+    .dependencyTask span,
+    .dependencyResults button span:nth-child(2) {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .dependencyRemove {
+      flex: 0 0 auto;
+    }
+
+    .dependencySearch {
+      position: relative;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+    }
+
+    .dependencySearch label {
+      margin-bottom: 5px;
+      font-weight: 600;
+    }
+
+    .dependencyResults {
+      display: grid;
+      gap: 4px;
+      max-height: 210px;
+      overflow-y: auto;
+      margin-top: 5px;
+    }
+
+    .dependencyResults button {
+      width: 100%;
+      color: var(--text);
+      text-align: left;
+      background: var(--vscode-input-background);
+      border-color: var(--border);
+    }
+
+    .dependencyResults button span:nth-child(2) {
+      flex: 1;
+    }
 
     .epicBoard {
       display: grid;
@@ -270,6 +439,93 @@ export const EDITOR_VIEW_STYLES = `    :root {
       font-size: 13px;
     }
 
+    .ticketContent {
+      border-color: color-mix(in srgb, var(--vscode-focusBorder, var(--border)) 45%, var(--border));
+      padding: 15px;
+    }
+
+    .ticketContent > h2 {
+      font-size: 17px;
+    }
+
+    .ticketPreamble {
+      margin-top: 12px;
+      padding: 13px 14px;
+      border-left: 3px solid var(--vscode-focusBorder, var(--border));
+      border-radius: 4px;
+      background: var(--vscode-input-background);
+    }
+
+    .ticketPreamble .orderedSectionHeader {
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .ticketPreamble h3 {
+      margin: 0;
+      font-size: 15px;
+    }
+
+    .orderedSections {
+      margin-top: 12px;
+      padding: 13px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: color-mix(in srgb, var(--vscode-input-background) 72%, var(--panel));
+    }
+
+    .orderedSections > .semanticRow {
+      justify-content: space-between;
+    }
+
+    .orderedSections h3 {
+      font-size: 15px;
+    }
+
+    .orderedSectionList {
+      display: grid;
+      gap: 10px;
+    }
+
+    .orderedSection {
+      padding: 11px 12px;
+      border-left: 3px solid var(--vscode-focusBorder, var(--border));
+      border-radius: 4px;
+      background: var(--vscode-input-background);
+    }
+
+    .orderedSectionHeader {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+
+    .orderedSectionHeader h4 {
+      margin: 0;
+      font-size: 14px;
+    }
+
+    .sectionNumber {
+      display: inline-grid;
+      width: 22px;
+      height: 22px;
+      place-items: center;
+      border-radius: 50%;
+      color: var(--vscode-badge-foreground, var(--text));
+      background: var(--vscode-badge-background, var(--panel));
+      font-size: 10px;
+      font-weight: 700;
+    }
+
+    .orderedSectionText {
+      color: var(--text);
+      font-family: var(--vscode-editor-font-family);
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+      white-space: pre-wrap;
+    }
+
     .semanticProgress {
       margin-left: auto;
     }
@@ -285,8 +541,7 @@ export const EDITOR_VIEW_STYLES = `    :root {
       padding-top: 10px;
     }
 
-    .semanticDisclosure > summary,
-    .semanticPreviewDisclosure > summary {
+    .semanticDisclosure > summary {
       cursor: pointer;
       color: var(--vscode-textLink-foreground);
     }
@@ -352,6 +607,11 @@ export const EDITOR_VIEW_STYLES = `    :root {
       color: var(--muted);
       font-family: var(--vscode-editor-font-family);
       font-weight: 700;
+    }
+
+    .semanticChecklist {
+      margin-top: 2px;
+      accent-color: var(--vscode-testing-iconPassed, var(--vscode-charts-green, var(--vscode-focusBorder)));
     }
 
     .semanticText {
@@ -422,28 +682,6 @@ export const EDITOR_VIEW_STYLES = `    :root {
     .semanticDiagnostic.info {
       border-left: 3px solid var(--vscode-inputValidation-infoBorder, var(--border));
       border-color: var(--vscode-inputValidation-infoBorder, var(--border));
-    }
-
-    .semanticSectionPreview {
-      display: -webkit-box;
-      overflow: hidden;
-      -webkit-box-orient: vertical;
-      -webkit-line-clamp: 3;
-    }
-
-    .semanticPreviewDisclosure {
-      margin-top: 5px;
-    }
-
-    .semanticPreviewDisclosure > summary {
-      font-size: 11px;
-    }
-
-    .semanticFullPreview {
-      margin-top: 6px;
-      color: var(--muted);
-      font-size: 11px;
-      line-height: 1.45;
     }
 
     .relationshipGrid {

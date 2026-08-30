@@ -43,6 +43,7 @@ const REFINEMENT_STATES: RefinementState[] = ['captured', 'needs-refinement', 'r
 export interface BoardTask {
   id: string;
   title: string;
+  descriptionPreview?: string;
   status: TaskStatus;
   filePath: string;
   updatedAt?: string;
@@ -779,6 +780,7 @@ function toBoardTask(
   return {
     id: task.id,
     title: task.title,
+    descriptionPreview: getTaskDescriptionPreview(task.body),
     status: task.status,
     filePath: task.filePath,
     updatedAt: task.updatedAt,
@@ -801,6 +803,41 @@ function toBoardTask(
     critical: nextWork.critical,
     nextWorkRank: nextWork.nextWorkRank
   };
+}
+
+const DESCRIPTION_PREVIEW_MAX_LENGTH = 240;
+
+/**
+ * Returns the task's leading Markdown paragraph for use where a full task body
+ * would make a compact view difficult to scan. Structured sections, such as
+ * acceptance criteria, are deliberately excluded.
+ */
+export function getTaskDescriptionPreview(body: string): string | undefined {
+  const preamble = body
+    .replace(/\r\n/g, '\n')
+    .split(/^#{1,6}\s+/m, 1)[0]
+    .trim();
+  if (!preamble) {
+    return undefined;
+  }
+
+  const paragraph = preamble.split(/\n\s*\n/, 1)[0]
+    .replace(/^\s*(?:[-*+] |\d+\. )(?:\[[ xX]\] )?/gm, '')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/[*_~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!paragraph) {
+    return undefined;
+  }
+
+  const characters = Array.from(paragraph);
+  return characters.length > DESCRIPTION_PREVIEW_MAX_LENGTH
+    ? `${characters.slice(0, DESCRIPTION_PREVIEW_MAX_LENGTH - 1).join('').trimEnd()}…`
+    : paragraph;
 }
 
 function renderMessage(message: string): string {

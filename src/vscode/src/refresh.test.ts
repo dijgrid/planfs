@@ -16,7 +16,7 @@ import {
 } from 'planfs-core';
 import { BacklogProvider } from './backlog';
 import { ArchiveProvider } from './archive';
-import { BoardProvider, taskMatchesBoardScope } from './board';
+import { BoardProvider, getTaskDescriptionPreview, taskMatchesBoardScope } from './board';
 import { createEpicCommand, createMilestoneCommand } from './commands/create';
 import { EntityEditorProvider } from './editor';
 import { ExplorerProvider } from './explorer';
@@ -107,6 +107,18 @@ describe('VS Code view refresh workspace selection', () => {
   afterEach(async () => {
     await fs.rm(tempRoot, { recursive: true, force: true });
     (vscode.workspace as unknown as MutableWorkspace).workspaceFolders = undefined;
+  });
+
+  it('uses only the leading task paragraph as a concise board-card description', () => {
+    expect(getTaskDescriptionPreview([
+      'Plan the **release** with [stakeholders](https://example.com).',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- [ ] Do not include this checklist item'
+    ].join('\n'))).toBe('Plan the release with stakeholders.');
+    expect(getTaskDescriptionPreview('## Acceptance Criteria\n\n- [ ] Checklist only')).toBeUndefined();
+    expect(getTaskDescriptionPreview('A'.repeat(300))).toHaveLength(240);
   });
 
   it('refreshes explorer, board, and insights from the workspace containing the changed task file', async () => {
@@ -1421,6 +1433,8 @@ describe('VS Code view refresh workspace selection', () => {
 
     await saveEntity(firstRoot, {
       ...createEpicTemplate('EPIC-editor-archive', 'Editor archive epic'),
+      tags: ['planning', 'reader-first'],
+      links: { docs: 'https://example.com/epic-notes' },
       body: [
         'Epic body.',
         '',
@@ -1449,13 +1463,18 @@ describe('VS Code view refresh workspace selection', () => {
     await editor.open('EPIC-editor-archive');
 
     const editorPanel = jest.mocked(vscode.window.createWebviewPanel).mock.results[0].value;
-    expect(editorPanel.webview.html).toContain('Epic Planning Notes');
+    expect(editorPanel.webview.html).toContain('Epic content');
     expect(editorPanel.webview.html).toContain('Epic Planning Date');
     expect(editorPanel.webview.html).toContain('Additional metadata');
     expect(editorPanel.webview.html).toContain('planningModel');
     expect(editorPanel.webview.html).toContain('custom');
-    expect(editorPanel.webview.html).toContain('Semantic inspection');
-    expect(editorPanel.webview.html).toContain('Shared PlanFS content profile');
+    expect(editorPanel.webview.html).toContain('Markdown overview');
+    expect(editorPanel.webview.html).not.toContain('Semantic inspection');
+    expect(editorPanel.webview.html).not.toContain('Shared PlanFS content profile');
+    expect(editorPanel.webview.html).not.toContain('Links JSON');
+    expect(editorPanel.webview.html).toContain('class="tagChip"');
+    expect(editorPanel.webview.html).toContain('data-remove-tag="planning"');
+    expect(editorPanel.webview.html).toContain('aria-label="Add tag"');
     expect(editorPanel.webview.html).toContain('Epic body.');
     expect(editorPanel.webview.html).toContain('Extra epic note.');
     expect(editorPanel.webview.html).toContain('Acceptance Criteria');
@@ -1472,6 +1491,9 @@ describe('VS Code view refresh workspace selection', () => {
     const repository = await loadRepository(firstRoot);
     expect(repository.epics.has('EPIC-editor-archive')).toBe(false);
     expect(repository.archivedEpics?.has('EPIC-editor-archive')).toBe(true);
+    expect(repository.archivedEpics?.get('EPIC-editor-archive')?.links).toEqual({
+      docs: 'https://example.com/epic-notes'
+    });
     expect(repository.tasks.has('TASK-031')).toBe(true);
     expect(vscode.window.showInformationMessage).toHaveBeenCalledWith('Archived EPIC-editor-archive');
     expect(vscode.commands.executeCommand).toHaveBeenCalledWith('planfs.refreshExplorer');
@@ -1483,6 +1505,8 @@ describe('VS Code view refresh workspace selection', () => {
     await saveEntity(firstRoot, {
       ...createTaskTemplate('TASK-020', 'Structured body task'),
       priority: 'high',
+      tags: ['reader-first', 'ux'],
+      links: { docs: 'https://example.com/task-notes' },
       body: [
         'Body intro.',
         '',
@@ -1522,7 +1546,8 @@ describe('VS Code view refresh workspace selection', () => {
 
     const editorPanel = jest.mocked(vscode.window.createWebviewPanel).mock.results[0].value;
     expect(editorPanel.webview.html).not.toContain('Markdown Body');
-    expect(editorPanel.webview.html).toContain('Semantic Markdown');
+    expect(editorPanel.webview.html).toContain('Task content');
+    expect(editorPanel.webview.html).not.toContain('Links JSON');
     expect(editorPanel.webview.html).toContain('Archive Task');
     expect(editorPanel.webview.html).toContain('class="card full compactMeta"');
     expect(editorPanel.webview.html).toContain('class="compactField" data-field="id"');
@@ -1531,6 +1556,14 @@ describe('VS Code view refresh workspace selection', () => {
     expect(editorPanel.webview.html).toContain('class="compactField" data-field="dueDate"');
     expect(editorPanel.webview.html).toContain('class="compactField" data-field="estimate"');
     expect(editorPanel.webview.html).toContain('name="title"');
+    expect(editorPanel.webview.html).toContain('class="ticketHeading full"');
+    expect(editorPanel.webview.html).toContain('class="tagChip"');
+    expect(editorPanel.webview.html).toContain('data-remove-tag="reader-first"');
+    expect(editorPanel.webview.html).toContain('aria-label="Add tag"');
+    expect(editorPanel.webview.html.indexOf('class="card full compactMeta"'))
+      .toBeLessThan(editorPanel.webview.html.indexOf('class="ticketHeading full"'));
+    expect(editorPanel.webview.html.indexOf('class="ticketHeading full"'))
+      .toBeLessThan(editorPanel.webview.html.indexOf('class="card full ticketContent"'));
     expect(editorPanel.webview.html).toContain('name="assignee"');
     expect(editorPanel.webview.html).toContain('name="epic"');
     expect(editorPanel.webview.html).toContain('data-help-context="editor"');
@@ -1538,17 +1571,19 @@ describe('VS Code view refresh workspace selection', () => {
     expect(editorPanel.webview.html).toContain('Additional metadata');
     expect(editorPanel.webview.html).toContain('externalKey');
     expect(editorPanel.webview.html).toContain('JIRA-456');
-    expect(editorPanel.webview.html).toContain('Semantic inspection');
+    expect(editorPanel.webview.html).toContain('Markdown overview');
+    expect(editorPanel.webview.html).not.toContain('Semantic inspection');
+    expect(editorPanel.webview.html).not.toContain('Shared PlanFS content profile');
     expect(editorPanel.webview.html).toContain('Body intro.');
     expect(editorPanel.webview.html).toContain('Extra note preserved for readers.');
     expect(editorPanel.webview.html).toContain('Acceptance Criteria');
     expect(editorPanel.webview.html).toContain('Keep the body in Markdown');
     expect(editorPanel.webview.html).toContain('Questions');
     expect(editorPanel.webview.html).toContain('Findings');
-    expect(editorPanel.webview.html).toContain('Authoritative relationships');
-    expect(editorPanel.webview.html).toContain('Advisory suggestions');
+    expect(editorPanel.webview.html).toContain('Relationships');
+    expect(editorPanel.webview.html).toContain('Suggestions');
     expect(editorPanel.webview.html).toContain('renderSemantic(state.semantic)');
-    expect(editorPanel.webview.html).toContain('ordinary list item');
+    expect(editorPanel.webview.html).toContain('data-checklist');
     expect(editorPanel.webview.html).toContain('A plain bullet');
     expect(editorPanel.webview.html).toContain('Open Markdown');
 
@@ -1566,10 +1601,109 @@ describe('VS Code view refresh workspace selection', () => {
     const repository = await loadRepository(firstRoot);
     expect(repository.tasks.get('TASK-020')?.title).toBe('Structured body task edited');
     expect(repository.tasks.get('TASK-020')?.metadata.externalKey).toBe('JIRA-456');
+    expect(repository.tasks.get('TASK-020')?.tags).toEqual(['reader-first', 'ux']);
+    expect(repository.tasks.get('TASK-020')?.links).toEqual({ docs: 'https://example.com/task-notes' });
     expect(repository.tasks.get('TASK-020')?.body).toContain('## Acceptance Criteria');
     expect(repository.tasks.get('TASK-020')?.body).toContain('Extra note preserved for readers.');
     expect(repository.tasks.get('TASK-020')?.body).toContain('### Nested evidence');
     expect(repository.tasks.get('TASK-020')?.body).toContain('```text\nproof\n```');
+  });
+
+  it('shows current dependencies with search and persists additions and removals', async () => {
+    selectPlanFSWorkspaceFolder(firstFolder);
+    await saveEntity(firstRoot, createTaskTemplate('TASK-021', 'Searchable dependency target'));
+    await saveEntity(firstRoot, {
+      ...createTaskTemplate('TASK-020', 'Dependency editor task'),
+      dependsOn: ['TASK-001']
+    });
+
+    const editor = new EntityEditorProvider(vscode.Uri.file('/extension'));
+    await editor.open('TASK-020');
+    const editorPanel = jest.mocked(vscode.window.createWebviewPanel).mock.results[0].value;
+
+    expect(editorPanel.webview.html).toContain('id="dependencyList"');
+    expect(editorPanel.webview.html).toContain('id="dependencySearch"');
+    expect(editorPanel.webview.html).toContain('Search by task ID or title');
+    expect(editorPanel.webview.html).toContain('data-remove-dependency');
+    expect(editorPanel.webview.html).toContain('data-add-dependency');
+    expect(editorPanel.webview.html).not.toContain('data-dependency type="checkbox"');
+
+    const task = (await loadRepository(firstRoot)).tasks.get('TASK-020');
+    expect(task).toBeDefined();
+    await editorPanel.webview.postMessage({
+      type: 'save',
+      entity: { ...task!, dependsOn: ['TASK-021'] }
+    });
+
+    expect((await loadRepository(firstRoot)).tasks.get('TASK-020')?.dependsOn).toEqual(['TASK-021']);
+  });
+
+  it('keeps checklist changes as a draft and safely saves criteria and questions to Markdown', async () => {
+    selectPlanFSWorkspaceFolder(firstFolder);
+    const body = [
+      'Reader-facing introduction.',
+      '',
+      '## Acceptance Criteria',
+      '',
+      '- Ordinary criterion to complete.',
+      '',
+      '## Questions',
+      '',
+      'Should this be completed?',
+      '',
+      '## Notes',
+      '',
+      'Unrelated Markdown remains byte-for-byte intact.'
+    ].join('\n');
+    await saveEntity(firstRoot, { ...createTaskTemplate('TASK-020', 'Checklist editor task'), body });
+
+    const editor = new EntityEditorProvider(vscode.Uri.file('/extension'));
+    await editor.open('TASK-020');
+    const editorPanel = jest.mocked(vscode.window.createWebviewPanel).mock.results[0].value;
+    const semanticMatch = editorPanel.webview.html.match(/\n {6}semantic: (.+),\n/);
+    if (!semanticMatch?.[1]) throw new Error('Semantic payload not found in editor HTML');
+    const initialSemantic = JSON.parse(semanticMatch[1]);
+    const criterionRange = initialSemantic.inspection.semantic.criteria[0].range;
+
+    await editorPanel.webview.postMessage({
+      type: 'toggleChecklistItem',
+      kind: 'criterion',
+      start: criterionRange.start.offset,
+      end: criterionRange.end.offset,
+      checked: true
+    });
+    expect((await loadRepository(firstRoot)).tasks.get('TASK-020')?.body).toBe(body);
+
+    const firstDraft = [...editorPanel.webview.postedMessages].reverse().find(message => (
+      (message as { type?: string }).type === 'checklistDraft'
+    )) as { body: string; semantic: typeof initialSemantic };
+    expect(firstDraft.body).toContain('- [x] Ordinary criterion to complete.');
+    const questionRange = firstDraft.semantic.inspection.semantic.questions[0].range;
+
+    await editorPanel.webview.postMessage({
+      type: 'toggleChecklistItem',
+      kind: 'question',
+      start: questionRange.start.offset,
+      end: questionRange.end.offset,
+      checked: true
+    });
+    const secondDraft = [...editorPanel.webview.postedMessages].reverse().find(message => (
+      (message as { type?: string }).type === 'checklistDraft'
+    )) as { body: string };
+    expect(secondDraft.body).toContain('- [x] Should this be completed?');
+    expect(secondDraft.body).toContain('## Notes\n\nUnrelated Markdown remains byte-for-byte intact.');
+
+    const task = (await loadRepository(firstRoot)).tasks.get('TASK-020');
+    expect(task).toBeDefined();
+    await editorPanel.webview.postMessage({
+      type: 'save',
+      entity: { ...task!, body: secondDraft.body }
+    });
+
+    const savedBody = (await loadRepository(firstRoot)).tasks.get('TASK-020')?.body;
+    expect(savedBody).toBe(secondDraft.body);
+    expect(savedBody).toContain('- [x] Ordinary criterion to complete.');
+    expect(savedBody).toContain('- [x] Should this be completed?');
   });
 
   it('renders and controls shared semantic inspection without mutating Markdown', async () => {
@@ -1631,7 +1765,7 @@ describe('VS Code view refresh workspace selection', () => {
     expect(editorPanel.webview.html).toContain('"application":null');
     expect(editorPanel.webview.html).toContain('data-dismiss-suggestion');
     expect(editorPanel.webview.html).toContain('data-source-start');
-    expect(editorPanel.webview.html).toContain('Non-authoritative prose mention');
+    expect(editorPanel.webview.html).toContain('Mentioned as');
     expect(editorPanel.webview.html).toContain('class="semanticProgress"');
     expect(editorPanel.webview.html).toContain('<progress value=');
     expect(editorPanel.webview.html).toContain('checkable acceptance criteria completed');
@@ -1641,26 +1775,29 @@ describe('VS Code view refresh workspace selection', () => {
     expect(editorPanel.webview.html).toContain('class="semanticGroup semanticDisclosure"');
     expect(editorPanel.webview.html).toContain("if (!entries.length) return '';");
     expect(editorPanel.webview.html).toContain("if (!count) return '';");
-    expect(editorPanel.webview.html).toContain('semanticSectionPreview');
-    expect(editorPanel.webview.html).toContain('section.text.length > 180');
-    expect(editorPanel.webview.html).toContain('Expand preview');
+    expect(editorPanel.webview.html).toContain('class="semanticGroup orderedSections"');
+    expect(editorPanel.webview.html).toContain('class="orderedSectionText"');
     expect(editorPanel.webview.html).toContain('.semanticItem.checked');
     expect(editorPanel.webview.html).toContain('.semanticItem.unchecked');
     expect(editorPanel.webview.html).toContain('.semanticItem.uncheckable');
     expect(editorPanel.webview.html).toContain('semanticDiagnostic.warning');
     expect(editorPanel.webview.html).toContain('semanticDiagnostic.error');
     expect(editorPanel.webview.html).toContain('semanticDiagnostic.info');
-    expect(renderedSemantic).toContain('<progress value="1" max="2"');
-    expect(renderedSemantic).toContain('aria-label="1 of 2 checkable acceptance criteria completed"');
-    expect(renderedSemantic).toContain('Authoritative relationships');
+    expect(renderedSemantic).toContain('<progress value="1" max="3"');
+    expect(renderedSemantic).toContain('aria-label="1 of 3 checkable acceptance criteria completed"');
+    expect(renderedSemantic).toContain('Relationships');
+    expect(renderedSemantic).toContain('<section class="ticketPreamble">');
+    expect(renderedSemantic).toContain('<h3>Overview</h3>');
+    expect(renderedSemantic).toContain('Inspect semantic UI.');
     expect(renderedSemantic).toContain('Depends on');
     expect(renderedSemantic).not.toContain('Supersedes');
     expect(renderedSemantic).toContain('<details class="semanticGroup semanticDisclosure"');
-    expect(renderedSemantic).toContain('Ordered sections');
-    expect(renderedSemantic).toContain('Advisory body mentions');
-    expect(renderedSemantic).toContain('Semantic diagnostics');
-    expect(renderedSemantic).toContain('semanticSectionPreview');
-    expect(renderedSemantic).toContain('Expand preview');
+    expect(renderedSemantic).toContain('<section class="semanticGroup orderedSections">');
+    expect(renderedSemantic).toContain('Ticket details');
+    expect(renderedSemantic).toContain('References in text');
+    expect(renderedSemantic).toContain('Content notices');
+    expect(renderedSemantic).toContain('orderedSectionText');
+    expect(renderedSemantic).not.toContain('Expand preview');
 
     selectPlanFSWorkspaceFolder(secondFolder);
     await editorPanel.webview.postMessage({
@@ -1743,7 +1880,7 @@ describe('VS Code view refresh workspace selection', () => {
       key: suggestionKey
     });
     expect(vscode.window.showWarningMessage).toHaveBeenCalledWith(
-      'Save or reload your current draft before applying a semantic suggestion.'
+      'Save or reload your current draft before applying a suggestion.'
     );
     expect((await loadRepository(firstRoot)).tasks.get('TASK-020')?.dependsOn).toEqual(['TASK-001']);
 
@@ -1802,8 +1939,8 @@ describe('VS Code view refresh workspace selection', () => {
     expect(renderedSemantic).not.toContain('Supersedes');
     expect(renderedSemantic).not.toContain('>Findings<');
     expect(renderedSemantic).not.toContain('>Questions<');
-    expect(renderedSemantic).not.toContain('Advisory body mentions');
-    expect(renderedSemantic).not.toContain('Semantic diagnostics');
+    expect(renderedSemantic).not.toContain('References in text');
+    expect(renderedSemantic).not.toContain('Content notices');
 
     await saveEntity(firstRoot, {
       ...createDecisionTemplate('DECISION-semantic-visuals', 'Semantic visual policy'),
@@ -1963,11 +2100,11 @@ describe('VS Code view refresh workspace selection', () => {
 });
 
 function renderSemanticMarkup(webviewHtml: string): string {
-  const semanticMatch = webviewHtml.match(/\n {6}semantic: (.+)\n {4}};/);
+  const semanticMatch = webviewHtml.match(/\n {6}semantic: (.+),\n/);
   if (!semanticMatch?.[1]) throw new Error('Semantic payload not found in editor HTML');
   const semantic = JSON.parse(semanticMatch[1]);
   const start = webviewHtml.indexOf('function renderSemantic(semantic)');
-  const end = webviewHtml.indexOf('renderSemantic(state.semantic);', start);
+  const end = webviewHtml.lastIndexOf('renderSemantic(state.semantic);');
   if (start < 0 || end < 0) throw new Error('Semantic renderer not found in editor HTML');
   const rendererSource = webviewHtml.slice(start, end);
   const container = { innerHTML: '', querySelectorAll: () => [] };
@@ -1978,9 +2115,10 @@ function renderSemanticMarkup(webviewHtml: string): string {
     'document',
     'vscode',
     'semantic',
+    'state',
     `${rendererSource}\nrenderSemantic(semantic);\nreturn document.getElementById('semanticContent').innerHTML;`
-  ) as (documentValue: unknown, vscodeValue: unknown, semanticValue: unknown) => string;
-  return execute(documentStub, { postMessage: () => undefined }, semantic);
+  ) as (documentValue: unknown, vscodeValue: unknown, semanticValue: unknown, stateValue: unknown) => string;
+  return execute(documentStub, { postMessage: () => undefined }, semantic, { checklistPending: false });
 }
 
 async function initializeGitIdentity(rootPath: string): Promise<void> {

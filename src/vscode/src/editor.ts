@@ -15,6 +15,7 @@ import {
   validateEntity
 } from 'planfs-core';
 import { handleHelpMessage } from './help';
+import { EditorChecklistKind, updateChecklistItem } from './editor-checklist';
 import { createEditorPayload } from './editor-payload';
 import {
   createSemanticEditorPayload,
@@ -31,6 +32,7 @@ interface EditorSession {
   workspaceUri: string;
   loadedUpdatedAt?: string;
   dirty?: boolean;
+  draftBody: string;
 }
 
 export class EntityEditorProvider {
@@ -78,7 +80,11 @@ export class EntityEditorProvider {
       );
 
       this.panels.set(entity.id, panel);
-      this.sessions.set(entity.id, { workspaceUri: workspaceFolder.uri.toString(), loadedUpdatedAt: entity.updatedAt });
+      this.sessions.set(entity.id, {
+        workspaceUri: workspaceFolder.uri.toString(),
+        loadedUpdatedAt: entity.updatedAt,
+        draftBody: entity.body
+      });
       panel.onDidDispose(() => {
         this.panels.delete(entity.id);
         this.sessions.delete(entity.id);
@@ -122,6 +128,17 @@ export class EntityEditorProvider {
 
         if (message?.type === 'applySemanticSuggestion') {
           await this.applySemanticSuggestion(String(entity.id), String(message.key), panel);
+        }
+
+        if (message?.type === 'toggleChecklistItem') {
+          await this.toggleChecklistItem(
+            String(entity.id),
+            String(message.kind) as EditorChecklistKind,
+            Number(message.start),
+            Number(message.end),
+            Boolean(message.checked),
+            panel
+          );
         }
 
         if (message?.type === 'draftState') {
@@ -258,6 +275,7 @@ export class EntityEditorProvider {
       if (updatedSession) {
         updatedSession.loadedUpdatedAt = saved.updatedAt;
         updatedSession.dirty = false;
+        updatedSession.draftBody = saved.body;
       }
       await panel.webview.postMessage({
         type: 'saved',
@@ -285,7 +303,10 @@ export class EntityEditorProvider {
     entity: EditableEntity
   ): Promise<void> {
     const session = this.sessions.get(entityId);
-    if (session) session.loadedUpdatedAt = entity.updatedAt;
+    if (session) {
+      session.loadedUpdatedAt = entity.updatedAt;
+      session.draftBody = entity.body;
+    }
     const workspaceFolder = this.workspaceFolderForSession(entityId) ?? getPlanFSWorkspaceFolder();
     if (!workspaceFolder) return;
     await panel.webview.postMessage({
@@ -313,6 +334,69 @@ export class EntityEditorProvider {
     }
     session.dirty = false;
     await this.updateCleanPanel(entityId, panel, repository, entity);
+  }
+
+  private async toggleChecklistItem(
+    entityId: string,
+    kind: EditorChecklistKind,
+    start: number,
+    end: number,
+    checked: boolean,
+    panel: vscode.WebviewPanel
+  ): Promise<void> {
+    const workspaceFolder = this.workspaceFolderForSession(entityId);
+    const session = this.sessions.get(entityId);
+    if (!workspaceFolder || !session) return;
+
+    try {
+      if (kind !== 'criterion' && kind !== 'question') {
+        throw new Error('Unknown checklist item type.');
+      }
+      const repository = await loadRepository(workspaceFolder.uri.fsPath);
+      const entity = findEditableEntity(repository, entityId);
+      if (!entity || entity.type !== 'task') {
+        throw new Error(`Task not found: ${entityId}`);
+      }
+
+      const draftEntity = { ...entity, body: session.draftBody };
+      const currentSemantic = await createSemanticEditorPayload(
+        repository,
+        draftEntity,
+        this.uiPreferences,
+        workspaceFolder,
+        this.semanticInspectionCache
+      );
+      const entries = kind === 'criterion'
+        ? currentSemantic.inspection.semantic.criteria
+        : currentSemantic.inspection.semantic.questions;
+      const entry = entries.find(candidate => (
+        candidate.range.start.offset === start && candidate.range.end.offset === end
+      ));
+      if (!entry) {
+        throw new Error('The checklist item changed. Reload the editor and try again.');
+      }
+
+      session.draftBody = updateChecklistItem(session.draftBody, { start, end }, checked, kind);
+      session.dirty = true;
+      const updatedEntity = { ...entity, body: session.draftBody };
+      const semantic = await createSemanticEditorPayload(
+        repository,
+        updatedEntity,
+        this.uiPreferences,
+        workspaceFolder,
+        this.semanticInspectionCache
+      );
+      await panel.webview.postMessage({
+        type: 'checklistDraft',
+        body: session.draftBody,
+        semantic
+      });
+    } catch (error) {
+      await panel.webview.postMessage({
+        type: 'checklistError',
+        message: error instanceof Error ? error.message : String(error)
+      });
+    }
   }
 
   private async setMilestoneTask(
@@ -437,7 +521,11 @@ export class EntityEditorProvider {
     const workspaceFolder = this.workspaceFolderForSession(entityId);
     if (!workspaceFolder) return undefined;
     const repository = await loadRepository(workspaceFolder.uri.fsPath);
-    const entity = findEditableEntity(repository, entityId);
+    const loaded = findEditableEntity(repository, entityId);
+    const session = this.sessions.get(entityId);
+    const entity = loaded && session?.dirty
+      ? { ...loaded, body: session.draftBody }
+      : loaded;
     if (!entity) return undefined;
     return createSemanticEditorPayload(
       repository,
@@ -535,7 +623,7 @@ export class EntityEditorProvider {
     const session = this.sessions.get(entityId);
     if (!workspaceFolder || !session) return;
     if (session.dirty) {
-      vscode.window.showWarningMessage('Save or reload your current draft before applying a semantic suggestion.');
+      vscode.window.showWarningMessage('Save or reload your current draft before applying a suggestion.');
       return;
     }
 
@@ -608,6 +696,7 @@ export class EntityEditorProvider {
       });
       session.loadedUpdatedAt = result.task.updatedAt;
       session.dirty = false;
+      session.draftBody = result.task.body;
       const refreshed = await loadRepository(workspaceFolder.uri.fsPath);
       const saved = refreshed.tasks.get(entity.id) ?? result.task;
       await panel.webview.postMessage({
@@ -625,7 +714,7 @@ export class EntityEditorProvider {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       panel.webview.postMessage({ type: 'validation', errors: [message] });
-      vscode.window.showErrorMessage(`Failed to apply semantic suggestion: ${message}`);
+      vscode.window.showErrorMessage(`Failed to apply suggestion: ${message}`);
     }
   }
 

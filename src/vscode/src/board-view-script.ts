@@ -667,7 +667,10 @@ export function renderBoardBrowserScript(payload: BoardPayload, initialMode: Boa
       card.dataset.taskId = task.id;
       card.tabIndex = 0;
       card.setAttribute('role', 'button');
-      card.setAttribute('aria-label', 'Select ' + task.id + ': ' + task.title);
+      card.setAttribute(
+        'aria-label',
+        'Select ' + task.id + ': ' + task.title + (task.descriptionPreview ? '. ' + task.descriptionPreview : '')
+      );
       card.draggable = true;
       card.addEventListener('click', () => selectTask(task.id));
       card.addEventListener('keydown', event => {
@@ -703,6 +706,9 @@ export function renderBoardBrowserScript(payload: BoardPayload, initialMode: Boa
         '<label class="bulkSelect"><input type="checkbox" data-bulk-select="' + escapeHtml(task.id) + '"' + (selectedBulkTaskIds.has(task.id) ? ' checked' : '') + '>Select</label>',
         '<div class="cardId">' + escapeHtml(task.id) + '</div>',
         '<div class="cardTitle">' + escapeHtml(task.title) + '</div>',
+        task.descriptionPreview
+          ? '<p class="cardDescription">' + escapeHtml(task.descriptionPreview) + '</p>'
+          : '',
         '<div class="meta">' +
           meta.map(value => '<span class="badge">' + escapeHtml(value) + '</span>').join('') +
           (task.epic ? '<button type="button" class="badgeButton" data-open-entity="' + escapeHtml(task.epic) + '" title="Open epic details">' + escapeHtml(task.epic) + '</button>' : '') +

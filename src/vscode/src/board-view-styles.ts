@@ -466,8 +466,23 @@ export const BOARD_VIEW_STYLES = `    :root {
     .cardTitle {
       font-weight: 600;
       line-height: 1.35;
-      margin-bottom: 8px;
       overflow-wrap: anywhere;
+    }
+
+    .cardDescription {
+      color: var(--muted);
+      display: -webkit-box;
+      font-size: 12px;
+      line-height: 1.4;
+      margin: 6px 0 8px;
+      overflow: hidden;
+      overflow-wrap: anywhere;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 3;
+    }
+
+    .cardTitle + .meta {
+      margin-top: 8px;
     }
 
     .meta {

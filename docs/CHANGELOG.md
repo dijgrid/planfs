@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-08-30
+
+### Added
+- Board task cards now show a concise description derived from the task's leading Markdown prose.
+- Task dependencies can be reviewed prominently and managed through an ID/title search instead of an all-task checkbox grid.
+- Acceptance criteria and questions can be completed directly from the task editor while preserving the human-owned Markdown source.
+- Task and epic tags now use compact chips beside the title with focused add and remove controls.
+
+### Changed
+- Reorganized task and epic editors around metadata, overview prose, and fully expanded ticket sections for easier reading.
+- Replaced prominent semantic-analysis terminology with neutral content, suggestion, reference, and notice language.
+- Removed task and epic Links JSON controls while preserving existing link metadata during structured saves.
+
 ## [1.4.1] - 2026-08-21
 
 ### Changed
