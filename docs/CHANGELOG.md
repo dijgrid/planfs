@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
 ### Added
 - `planfs git validate-commits <base>..<head>` fails unless every commit in the range names an open task, for use in Git hooks and CI.
 
