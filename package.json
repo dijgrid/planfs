@@ -1,6 +1,6 @@
 {
   "name": "planfs",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Planning as Code - Git-native project management system",
   "private": true,
   "repository": {
