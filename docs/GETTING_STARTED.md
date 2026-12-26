@@ -117,6 +117,7 @@ planfs list tasks
 planfs branch
 planfs git commit-message
 planfs git validate-message "TASK-001: update planning docs"
+planfs git validate-commits origin/main..HEAD
 planfs pr summary
 planfs pr providers --format json
 planfs ai initialize

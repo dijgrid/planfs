@@ -89,6 +89,7 @@ planfs create milestone --title "Example" --target-date 2026-12-31
 planfs branch
 planfs git commit-message
 planfs git validate-message "TASK-001: message"
+planfs git validate-commits origin/main..HEAD
 planfs pr summary
 planfs pr providers
 planfs ai initialize

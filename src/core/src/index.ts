@@ -13,6 +13,7 @@ export * from './entity-factory';
 export * from './references';
 export * from './graph';
 export * from './git';
+export * from './commit-validation';
 export * from './search';
 export * from './next-work';
 export * from './milestone';
