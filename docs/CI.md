@@ -32,6 +32,31 @@ Example output:
 }
 ```
 
+## Requiring A Task On Every Commit
+
+`planfs git validate-commits` checks the commits that are about to land:
+
+```sh
+planfs git validate-commits <base>..<head>   # the commits in <head> that are not in <base>
+planfs git validate-commits <head>           # the whole history of <head>, for a first push
+```
+
+A commit passes when every task ID in its message exists and at least one of those tasks is open:
+
+- A task is open when, at `<base>`, it was not archived and its status was `todo`, `in-progress`, or `review`.
+- A task that the range creates also counts as open. The commit that finishes a task can therefore mark it `done`.
+- Reopening a finished task in the range does not count. Create a follow-up task instead.
+- Closed tasks can be mentioned as long as an open one is named too.
+- Merge commits need no task unless they contain changes that none of their parents have, such as a conflict resolution.
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Every commit passed, or the range is empty |
+| `1` | At least one commit failed |
+| `2` | The range could not be checked, for example because a commit is missing or the clone is shallow |
+
+The command reads only Git history, so uncommitted files have no effect. CI checkouts need full history (`fetch-depth: 0` with `actions/checkout`). `--format json` lists every failure with its commit, `reason` (`no-task`, `unknown-task`, `closed-task`, or `unreadable-task`), and task IDs.
+
 ## GitHub Actions
 
 This repository includes `.github/workflows/planfs.yml`. It runs on pull requests and pushes to `main` when planning files, source files, package files, or the workflow itself change.

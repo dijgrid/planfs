@@ -64,10 +64,10 @@ export function registerWorkflowCommands(cli: Argv): Argv {
         y
           .positional('action', {
             describe: 'Git helper to run',
-            choices: ['commit-message', 'validate-message']
+            choices: ['commit-message', 'validate-message', 'validate-commits']
           })
           .positional('message', {
-            describe: 'Commit message to validate',
+            describe: 'Commit message to validate, or for validate-commits a range: <base>..<head>, or one commit for its whole history',
             type: 'string'
           })
           .option('base', {

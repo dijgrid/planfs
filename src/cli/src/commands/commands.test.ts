@@ -1,3 +1,4 @@
+import { execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -594,6 +595,45 @@ describe('CLI commands', () => {
     await expect(
       gitCommand(rootPath, 'validate-message', 'TASK-999: unknown task', {})
     ).resolves.toBe(1);
+  });
+
+  it('validates commit ranges with distinct exit codes and bounded output', async () => {
+    const git = (...args: string[]) => execFileSync('git', args, { cwd: rootPath, encoding: 'utf8' }).trim();
+    const commit = (message: string) => {
+      git('add', '.');
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'commit.gpgsign=false',
+        'commit', '--allow-empty', '-m', message);
+      return git('rev-parse', 'HEAD');
+    };
+    const lastOutput = (spy: jest.SpyInstance) => spy.mock.calls[spy.mock.calls.length - 1]?.[0] as string;
+
+    git('init');
+    await createCommand(rootPath, 'task', { title: 'Wire Git helpers' });
+    const base = commit('TASK-001: initial plan');
+
+    await expect(gitCommand(rootPath, 'validate-commits', `${base}..HEAD`, {})).resolves.toBe(0);
+    expect(lastOutput(logSpy)).toBe('No commits to check.');
+    await expect(gitCommand(rootPath, 'validate-commits', 'HEAD', {})).resolves.toBe(0);
+    expect(lastOutput(logSpy)).toContain('1 checked');
+
+    const bad = commit('no task');
+    await expect(gitCommand(rootPath, 'validate-commits', `${base}..HEAD`, {})).resolves.toBe(1);
+    expect(lastOutput(logSpy)).toContain(`${bad.slice(0, 10)} "no task": names no task`);
+    expect(lastOutput(logSpy)).toContain(`planfs git validate-commits ${base.slice(0, 10)}..HEAD`);
+
+    for (let index = 0; index < 21; index++) {
+      commit(`no task ${index}`);
+    }
+    await expect(gitCommand(rootPath, 'validate-commits', `${base}..HEAD`, {})).resolves.toBe(1);
+    expect(lastOutput(logSpy)).toContain('...and 2 more');
+    expect(lastOutput(logSpy).split('\n').length).toBeLessThanOrEqual(40);
+
+    await expect(gitCommand(rootPath, 'validate-commits', 'HEAD', { format: 'json' })).resolves.toBe(1);
+    expect(JSON.parse(lastOutput(logSpy)).failures).toHaveLength(22);
+
+    await expect(gitCommand(rootPath, 'validate-commits', undefined, {})).resolves.toBe(2);
+    await expect(gitCommand(rootPath, 'validate-commits', 'missing..HEAD', {})).resolves.toBe(2);
+    expect(errorSpy).toHaveBeenLastCalledWith('Error:', "Cannot find commit 'missing' in this repository.");
   });
 
   it('lists ranked next-work candidates', async () => {
